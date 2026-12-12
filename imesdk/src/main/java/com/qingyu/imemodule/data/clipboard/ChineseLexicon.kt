@@ -1,7 +1,6 @@
 package com.qingyu.imemodule.data.clipboard
 
 import android.content.Context
-import java.util.zip.GZIPInputStream
 import kotlin.math.ln
 
 /**
@@ -16,26 +15,19 @@ import kotlin.math.ln
  */
 internal class ChineseLexicon private constructor(
     private val frequencies: Map<String, Int>,
-    /** 词典里的总词频，用于把词频换算成概率。 */
-    private val total: Double,
+    total: Double,
 ) {
-    fun contains(word: String): Boolean = frequencies.containsKey(word)
+    private val logTotal = ln(total)
 
-    fun frequency(word: String): Int = frequencies[word] ?: 0
+    fun logProbability(word: String): Double? = frequencies[word]?.let { ln(it.toDouble()) - logTotal }
 
-    /** 词的 log 概率；未登录词返回 null，由调用方决定怎么兜底。 */
-    fun logProbability(word: String): Double? {
-        val freq = frequencies[word] ?: return null
-        return ln(freq.toDouble()) - ln(total)
-    }
-
-    /** 未登录单字的 log 概率（按词频 1 计），分词时给「不成词」留的兜底路径。 */
-    fun singleCharLogProbability(): Double = -ln(total)
+    fun singleCharLogProbability(): Double = -logTotal
 
     val size: Int get() = frequencies.size
 
     companion object {
-        private const val ASSET = "clipboard/lexicon.txt.gz"
+        // Android 打包会去掉源码资产的 .gz 后缀并解压，AssetManager 读到的是 UTF-8 明文。
+        private const val ASSET = "clipboard/lexicon.txt"
 
         @Volatile
         private var cached: ChineseLexicon? = null
@@ -57,21 +49,18 @@ internal class ChineseLexicon private constructor(
             val frequencies = HashMap<String, Int>(1 shl 17)
             var total = 0.0
             try {
-                context.assets.open(ASSET).use { raw ->
-                    GZIPInputStream(raw).bufferedReader().useLines { lines ->
-                        for (line in lines) {
-                            val tab = line.indexOf('\t')
-                            if (tab <= 0) continue
-                            val word = line.substring(0, tab)
-                            val freq = line.substring(tab + 1).toIntOrNull() ?: continue
-                            if (freq <= 0) continue
-                            frequencies[word] = freq
-                            total += freq
-                        }
+                context.assets.open(ASSET).bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        val tab = line.indexOf('\t')
+                        if (tab <= 0) continue
+                        val freq = line.substring(tab + 1).toIntOrNull() ?: continue
+                        if (freq <= 0) continue
+                        frequencies[line.substring(0, tab)] = freq
+                        total += freq
                     }
                 }
-            } catch (_: Exception) {
-                // 读不到词表就让分词退化为逐字，不阻断功能
+            } catch (_: java.io.IOException) {
+                return ChineseLexicon(emptyMap(), 1.0)
             }
             return ChineseLexicon(frequencies, if (total > 0) total else 1.0)
         }

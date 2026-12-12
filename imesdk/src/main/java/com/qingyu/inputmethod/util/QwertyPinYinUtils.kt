@@ -10,26 +10,19 @@ object QwertyPinYinUtils {
      */
     fun getQwertyComposition(composition: String, comment: String): String {
         if (comment.isEmpty()) return composition
-        val compositionList = composition.filter { it.code <= 0xFF }.split("'".toRegex())
-        val hint = StringBuilder()
-        fun separator() {
+        val readings = comment.split('\'')
+        val hint = StringBuilder(composition.filter { it.code > 0xFF })
+        fun part(text: String) {
+            if (text.isEmpty()) return
             if (hint.isNotEmpty()) hint.append('\'')
+            hint.append(text)
         }
-        hint.append(composition.filter { it.code > 0xFF })
-        comment.split("'").zip(compositionList).forEach { (pinyin, compo) ->
-            if (pinyin.startsWith(compo)) {
-                // 读音就是敲进去的音（简拼则只显示敲到的那截）
-                separator()
-                hint.append(pinyin.substring(0, compo.length))
-            } else {
-                // 读音与输入在某个字母上分叉，把分叉点标出来：[匹配到的前缀]'[其余输入]
-                val common = compo.zip(pinyin).takeWhile { (typed, sound) -> typed == sound }
-                    .joinToString("") { (typed, _) -> typed.toString() }
-                separator()
-                hint.append(common)
-                separator()
-                hint.append(compo.removePrefix(common))
-            }
+        // 注释可能只覆盖首选词，不能用 zip 截掉后面的输入段。
+        val segments = composition.filter { it.code <= 0xFF }.split('\'')
+        for ((index, keys) in segments.withIndex()) {
+            val common = keys.commonPrefixWith(readings.getOrNull(index).orEmpty())
+            part(common)
+            part(keys.drop(common.length))
         }
         if (composition.endsWith("'") && hint.isNotEmpty() && !hint.endsWith("'")) hint.append('\'')
         return hint.toString()

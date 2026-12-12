@@ -41,15 +41,11 @@ import re
 import sys
 from pathlib import Path
 
+from ls17_table import load_pairs
+
 REPO = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = REPO / "imesdk" / "src" / "main" / "assets" / "rime" / "build"
-KEY_TABLE = (
-    REPO / "imesdk" / "src" / "main" / "java" / "com" / "qingyu" / "inputmethod"
-    / "util" / "LX17PinYinUtils.kt"
-)
 SCHEMA_NAMES = ("pinyin.schema.yaml", "associate.schema.yaml")
-
-ENTRY_RE = re.compile(r'lx17PinyinMap\.put\("([A-Z]+)",\s*"([^"]*)"\)')
 
 # QWERTY 物理相邻（八邻域，只取字母键；行位按 a 在 q/w 之间错半格折算）
 ADJACENCY = {
@@ -75,19 +71,6 @@ BLOCK_END = "    # <<< 相邻键纠错表结束"
 BLOCK_RE = re.compile(
     re.escape(BLOCK_BEGIN) + r".*?" + re.escape(BLOCK_END) + r"\n?", re.S
 )
-
-
-def load_syllables():
-    text = KEY_TABLE.read_text(encoding="utf-8")
-    syllables = set()
-    for code, value in ENTRY_RE.findall(text):
-        if len(code) != 2:
-            continue  # 单键项是声母提示，不是完整音节
-        for syllable in value.split(","):
-            syllable = syllable.strip()
-            if syllable:
-                syllables.add(syllable)
-    return syllables
 
 
 def load_alternates(syllables):
@@ -163,7 +146,7 @@ def main():
     ap.add_argument("--write", action="store_true", help="写回两份 schema")
     args = ap.parse_args()
 
-    syllables = load_syllables()
+    syllables = set(load_pairs())
     if len(syllables) < 400:
         sys.exit(f"音节表解析结果过少（{len(syllables)} 个），请检查 LX17PinYinUtils.kt")
     alternates = load_alternates(syllables)

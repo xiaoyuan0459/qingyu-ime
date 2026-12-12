@@ -16,44 +16,18 @@ import os
 import re
 import sys
 
+from ls17_table import load_pairs
+
 REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-KEY_TABLE = os.path.join(
-    REPO, "imesdk", "src", "main", "java", "com", "qingyu", "inputmethod", "util",
-    "LX17PinYinUtils.kt",
-)
 SCHEMA = os.path.join(
     REPO, "imesdk", "src", "main", "assets", "rime", "build",
     "double_pinyin_ls17.schema.yaml",
 )
 
-ENTRY_RE = re.compile(
-    r'lx17PinyinMap\.put\("([A-Z]+)",\s*"([^"]*)"\)'
-)
-
-# 键盘只送这 17 个声母键；单键项是拼音提示用的前缀，不是完整码
-INITIAL_KEYS = 17
-
-
-def load_pairs():
-    text = open(KEY_TABLE, encoding="utf-8").read()
-    codes = {}
-    for code, syllables in ENTRY_RE.findall(text):
-        if len(code) != 2:
-            continue
-        for syllable in syllables.split(","):
-            syllable = syllable.strip()
-            if syllable:
-                codes.setdefault(syllable, set()).add(code)
-    return codes
-
 
 def render(codes):
-    lines = [
-        "  # 乱序17 的「二码 → 音节」是枚举表，不像小鹤那样能由声母/韵母规则组合出来，\n"
-        "  # 所以这份 algebra 由 tools/gen-ls17-algebra.py 从 LX17PinYinUtils.kt 的\n"
-        "  # lx17PinyinMap 生成。改键表请改那边，然后重跑本脚本 + 重新编译棱镜。\n"
-        "  algebra:\n",
-    ]
+    # 说明文字在匹配范围外，重复生成时只替换 algebra 本身。
+    lines = ["  algebra:\n"]
     for syllable in sorted(codes):
         for code in sorted(codes[syllable]):
             lines.append(f"    - derive/^{syllable}$/{code}/\n")

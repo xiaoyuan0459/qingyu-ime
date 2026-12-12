@@ -1,6 +1,8 @@
 package com.qingyu.imemodule.data.clipboard
 
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlin.random.Random
+import kotlin.math.ln
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +21,14 @@ class ClipboardTextSplitterTest {
     fun lexiconLoadsFromAssets() {
         // 词表缺失会让分词静默退化成逐字，必须先确认它真的读到了
         assertTrue("词表条目过少：${lexicon.size}", lexicon.size > 50_000)
+        val entries = context.assets.open("clipboard/lexicon.txt").bufferedReader().useLines { lines ->
+            lines.associate { it.substringBefore('\t') to it.substringAfter('\t').toInt() }
+        }
+        assertEquals(entries.size, lexicon.size)
+        val total = entries.values.sumOf { it.toDouble() }
+        for ((word, count) in entries) {
+            assertEquals(ln(count / total), requireNotNull(lexicon.logProbability(word)), 1e-10)
+        }
     }
 
     @Test
@@ -64,6 +74,27 @@ class ClipboardTextSplitterTest {
             assertTrue(result.parts.size <= 512)
             assertTrue(result.parts.last().endsWith("synthetic-tail"))
             assertEquals(text, result.parts.joinToString(""))
+        }
+    }
+
+    @Test fun generatedPartsAreLosslessBoundedAndRespectCodePointBoundaries() = runBlocking {
+        val random = Random(1212)
+        val tokens = listOf("字", "𠀀", "e\u0301", "🧪", "👩‍💻", "🇨🇳", " ", "\r\n", "12.34", "abc")
+        for (characters in listOf(true, false)) {
+            for (length in listOf(0, 1, 8, 511, 512, 513, 2048, 20001)) {
+                for (text in listOf("字".repeat(length), "𠀀".repeat(length),
+                    buildString { repeat(length) { append(tokens.random(random)) } })) {
+                    val result = ClipboardTextSplitter.split(text, characters, lexicon)
+                    assertTrue(result.parts.size <= 512)
+                    assertTrue(result.parts.all { it.isNotEmpty() && !it.first().isLowSurrogate() && !it.last().isHighSurrogate() })
+                    assertTrue(result.parts.joinToString("") == text)
+                }
+            }
+        }
+        repeat(64) {
+            val decimal = "${random.nextInt(1000)}.${random.nextInt(1000)}"
+            val result = ClipboardTextSplitter.split("e\u0301 $decimal!", false, lexicon)
+            assertEquals(listOf("e\u0301", " ", decimal, "!"), result.parts)
         }
     }
 }

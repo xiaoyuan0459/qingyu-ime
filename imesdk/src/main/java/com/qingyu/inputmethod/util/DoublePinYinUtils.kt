@@ -26,27 +26,34 @@ object DoublePinYinUtils {
     )
 
     val doublePinyinMap = mapOf(
-        "double_pinyin_ziguang" to double_pinyin_abc,
+        "double_pinyin_abc" to double_pinyin_abc,
         "double_pinyin_ziguang" to double_pinyin_ziguang,
         "double_pinyin_ls17" to double_pinyin_ls17,
     )
 
     fun getDoublePinYinComposition(rimeSchema: String, composition: String, comment: String): String {
-        val compositionList = composition.filter { it.code <= 0xFF }.split("'".toRegex())
-        return buildSpannedString {
+        val layout = doublePinyinMap[rimeSchema] ?: double_pinyin
+        val keys = composition.filter { it.code <= 0xFF }
+        val readings = comment.split('\'')
+        return buildString {
             append(composition.filter { it.code > 0xFF })
-            if(comment.isEmpty()){
-                composition.forEach{  char -> append(doublePinyinMap.getOrElse(rimeSchema){double_pinyin}.getOrElse(char) {char.toString()}) }
-            } else comment.split("'").zip(compositionList).forEach { (pinyin, compo) ->
-                if(compo.isEmpty()) ""
-                else if (compo.length == 1) append(doublePinyinMap.getOrElse(rimeSchema){double_pinyin}.getOrElse(compo[0]) { pinyin.first().toString() })
-                else if (compo.length == 2) append(pinyin)
-                else if (compo.all { it.isLowerCase() }) append(pinyin)
-                else {
-                    append(pinyin)
-                    compo.drop(2).forEach{  char -> append(doublePinyinMap.getOrElse(rimeSchema){double_pinyin}.getOrElse(char) {char.toString()}) }
+            if (comment.isEmpty()) {
+                for (key in keys) append(layout[key] ?: key.toString())
+                return@buildString
+            }
+            for ((index, segment) in keys.split('\'').withIndex()) {
+                if (segment.isEmpty()) continue
+                val sound = readings.getOrNull(index).orEmpty()
+                when {
+                    sound.isEmpty() -> append(segment)
+                    segment.length == 1 -> append(layout[segment[0]] ?: sound.first().toString())
+                    segment.length == 2 || segment.all { it.isLowerCase() } -> append(sound)
+                    else -> {
+                        append(sound)
+                        for (key in segment.drop(2)) append(layout[key] ?: key.toString())
+                    }
                 }
-                append("'")
+                append('\'')
             }
         }
     }
