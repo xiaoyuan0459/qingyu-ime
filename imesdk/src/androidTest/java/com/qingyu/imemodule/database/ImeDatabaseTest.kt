@@ -87,13 +87,25 @@ class ImeDatabaseTest {
             legacy.execSQL("INSERT INTO clipboard VALUES ('synthetic-legacy-pin', 1, 1)")
             legacy.execSQL("INSERT INTO side_symbol VALUES ('synthetic-key', 'synthetic-value', 'pinyin')")
             legacy.execSQL("INSERT INTO usedSymbol VALUES ('synthetic-symbol', 'emoji', 1)")
+            for (i in 0..15) {
+                legacy.execSQL("INSERT INTO clipboard VALUES (?, ?, ?)", arrayOf<Any>("row-$i", i % 2, i))
+            }
             legacy.version = 1
         }
         val upgraded = open()
         assertEquals(1, upgraded.clipboardDao().getByContent("synthetic-legacy-pin")?.isKeep)
         assertEquals("synthetic-value", upgraded.sideSymbolDao().getByKey("synthetic-key")?.symbolValue)
         assertEquals("synthetic-symbol", upgraded.usedSymbolDao().getAllSymbolEmoji().single().symbol)
-        assertEquals(6, upgraded.openHelper.readableDatabase.version)
+        for (i in 0..15) {
+            val row = requireNotNull(upgraded.clipboardDao().getByContent("row-$i"))
+            assertEquals(i % 2, row.isKeep)
+            assertEquals(i.toLong(), row.time)
+        }
+        assertEquals(8, upgraded.openHelper.readableDatabase.version)
+        val positions = upgraded.skbFunDao().getAllMenu().associate { it.name to it.position }
+        assertEquals(10, positions["PinyinHandWriting"])
+        assertEquals(14, positions["FeedbackInfo"])
+        assertEquals(17, positions["TextEdit"])
         assertEquals(listOf("Emojicon", "SwitchKeyboard", "TextEdit", "ClipBoard"),
             upgraded.skbFunDao().getALlBarMenu().map { it.name })
     }

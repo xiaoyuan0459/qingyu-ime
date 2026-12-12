@@ -13,6 +13,8 @@ import com.qingyu.inputmethod.data.InputKey
 import com.qingyu.inputmethod.data.KeyRecordStack
 import com.qingyu.inputmethod.util.DoublePinYinUtils
 import com.qingyu.inputmethod.util.LX17PinYinUtils
+import com.qingyu.inputmethod.util.PinyinChoice
+import com.qingyu.inputmethod.util.labels
 import com.qingyu.inputmethod.util.QwertyPinYinUtils
 import com.qingyu.inputmethod.util.T9PinYinUtils
 import java.util.Locale
@@ -22,10 +24,8 @@ object RimeEngine {
 
     /** 恒等编码器只建一次；此前每键都新建一个 lambda。 */
     private val identityEncoder = FuzzySpellingGate.Encoder { it }
-    private val t9Encoder = FuzzySpellingGate.Encoder { syllable ->
-        syllable.map { T9PinYinUtils.pinyin2T9Key(it) }.joinToString("")
-    }
-    private var pinyins: Array<String> = emptyArray() // 候选词界面的候选拼音列表
+    private val t9Encoder = FuzzySpellingGate.Encoder(T9PinYinUtils::encode)
+    private var pinyins: List<PinyinChoice> = emptyList()
     var showCandidates: List<Candidate> = emptyList() // 所有待展示的候选词
     var showComposition: String = "" // 候选词上方展示的拼音
     var preCommitText: String = "" // 待提交的文字
@@ -78,26 +78,23 @@ object RimeEngine {
         pageStart: Int,
         encode: FuzzySpellingGate.Encoder,
     ): List<Candidate> {
+        if (page.isEmpty()) return page
         val parsedTyped = FuzzySpellingGate.parseTyped(typed)
+        val matcher = SpellingMatcher(parsedTyped.compact, enabledFuzzyGroups, encode)
+        // 同页同读音只归因一次。原生整词纠错单独判断，不能复用同注释普通候选的结论。
+        val kept = HashMap<String, Boolean>()
         val visible = page.mapIndexedNotNull { offset, candidate ->
-            if (candidate.isSpellingCorrection && !spellingCorrection) {
-                null
-            } else if (!candidate.isSpellingCorrection && !FuzzySpellingGate.keeps(candidate.comment, parsedTyped, enabledFuzzyGroups, encode)) {
-                null
-            } else if (!SpellingCorrectionGate.keeps(candidate.comment, parsedTyped, spellingCorrection, encode)) {
-                null
-            } else {
-                candidate.engineIndex = pageStart + offset
-                candidate
+            val keep = if (candidate.isSpellingCorrection) spellingCorrection else kept.getOrPut(candidate.comment) {
+                FuzzySpellingGate.keeps(candidate.comment, parsedTyped, matcher) &&
+                    SpellingCorrectionGate.keeps(candidate.comment, parsedTyped, spellingCorrection, encode)
             }
+            if (!keep) null else candidate.apply { engineIndex = pageStart + offset }
         }
-        val ordered = CandidateSpellingRanker.reorder(
-            visible, parsedTyped, enabledFuzzyGroups, encode, spellingCorrection
-        )
+        val ordered = if (spellingCorrection) CandidateSpellingRanker.reorder(visible, matcher) else visible
         // 显示边界：滤掉字体画不出来的单字（展开面板里的空白格），并把 emoji 变体排到
         // 汉字之后。两步都不改 engineIndex，选词仍按引擎全局下标回传。
         return CandidateDisplayPolicy.arrange(
-            suppressSingleCharacterCompletions(ordered, parsedTyped.compact, encode)
+            suppressSingleCharacterCompletions(ordered, matcher)
         )
     }
 
@@ -112,32 +109,11 @@ object RimeEngine {
      */
     private fun suppressSingleCharacterCompletions(
         candidates: List<Candidate>,
-        compact: String,
-        encode: FuzzySpellingGate.Encoder,
+        matcher: SpellingMatcher,
     ): List<Candidate> {
-        if (candidates.size < 2 || compact.isEmpty()) return candidates
-        // 旧实现 any + filter 各算一遍 coversInput，每条候选还各自新建两份缓存。
-        // 这里保留「有完整词就提前停」的短路，只让整页共用读音展开缓存。
-        val single = BooleanArray(candidates.size) { HanText.isSingle(candidates[it].text) }
-        val normalCache = HashMap<String, List<String>>()
-        val correctionCache = HashMap<String, List<String>>()
-        var hasFullWord = false
-        for (index in candidates.indices) {
-            if (single[index]) continue
-            if (CandidateSpellingRanker.coversInput(
-                    candidates[index].comment, compact, encode, normalCache, correctionCache
-                )
-            ) {
-                hasFullWord = true
-                break
-            }
-        }
-        if (!hasFullWord) return candidates
-        return candidates.filterIndexed { index, candidate ->
-            !single[index] || CandidateSpellingRanker.coversInput(
-                candidate.comment, compact, encode, normalCache, correctionCache
-            )
-        }
+        if (candidates.size < 2 || matcher.compact.isEmpty()) return candidates
+        if (candidates.none { !HanText.isSingle(it.text) && matcher.covers(it.comment) }) return candidates
+        return candidates.filter { !HanText.isSingle(it.text) || matcher.covers(it.comment) }
     }
 
     /**
@@ -160,6 +136,7 @@ object RimeEngine {
 
     fun selectSchema(mod: String): Boolean {
         keyRecordStack.clear()
+        pinyins = emptyList()
         charCase = MASK_CASE_LOWER
         if (!RimeSession.start()) return false
         return RimeSession.selectSchema(mod)
@@ -180,7 +157,9 @@ object RimeEngine {
         val keyCode = event.keyCode
         val keyChar = if(keyCode == KeyEvent.KEYCODE_APOSTROPHE) if(isFinish()) '/'.code else '\''.code
             else event.unicodeChar
-        if (keyRecordStack.pushKey(event))RimeSession.processKey(keyChar, event.action)
+        if (keyRecordStack.pushKey(keyCode, event.unicodeChar, ::processDelAction)) {
+            RimeSession.processKey(keyChar, event.action)
+        }
         updateCandidatesOrCommitText()
     }
 
@@ -246,9 +225,9 @@ object RimeEngine {
     }
 
     fun selectPinyin(index: Int) {
-        val pinyinKey = keyRecordStack.pushPinyinSelectAction(pinyins[index]) ?: return
-        RimeSession.replaceInput(pinyinKey.posInInput, pinyinKey.t9Keys().length, pinyinKey.pinyin())
-        updateCandidatesOrCommitText()
+        if (keyRecordStack.select(pinyins.getOrNull(index), RimeSession::replaceInput)) {
+            updateCandidatesOrCommitText()
+        }
     }
 
     /**
@@ -266,7 +245,7 @@ object RimeEngine {
     private var associatePrefixChar = ' '
 
     fun predictAssociationWords(text: String, words: List<String>) {
-        pinyins = emptyArray()
+        pinyins = emptyList()
         associateIndexMap = emptyList()
         if (text.isEmpty()) return
         associatePrefixChar = text.last()
@@ -314,7 +293,7 @@ object RimeEngine {
 
     fun reset() {
         showCandidates = emptyList()
-        pinyins = emptyArray()
+        pinyins = emptyList()
         showComposition = ""
         preCommitText = ""
         keyRecordStack.clear()
@@ -325,34 +304,10 @@ object RimeEngine {
     fun destroy() = RimeSession.stop()
 
     fun processDelAction() {
-        when (val lastKey = keyRecordStack.pop()) {
-            is InputKey.PinyinKey -> {
-                val pinyinKey = keyRecordStack.restorePinyinToT9Key(lastKey) ?: return
-                replacePinyinWithT9Keys(pinyinKey)
-            }
-            InputKey.SelectPinyinAction -> {
-                val pinyinKey = keyRecordStack.restorePinyinToT9Key() ?: return
-                replacePinyinWithT9Keys(pinyinKey)
-            }
-            is InputKey.Apostrophe -> {
-                if (!lastKey.dummy) {
-                    RimeSession.processKey(getRimeKeycodeByName("BackSpace"), 0)
-                }
-            }
-            else -> {
-                RimeSession.processKey(getRimeKeycodeByName("BackSpace"), 0)
-            }
-        }
-    }
-
-    private fun replacePinyinWithT9Keys(pinyinKey: InputKey.PinyinKey) {
-        /**
-         * 当前输入状态是“你h”时，引擎默认删除行为是“ni”（删除h并且删除“你”的选中状态）
-         * 可能存在引擎操作栈与记录的操作栈不一样的问题
-         * 临时方案，尝试不同长度的替换，至少保证可以把拼音回退成9键
-         */
-        if (!RimeSession.replaceInput(pinyinKey.posInInput, pinyinKey.inputKeyLength, pinyinKey.t9Keys())) {
-            RimeSession.replaceInput(pinyinKey.posInInput, pinyinKey.pinyinLength, pinyinKey.t9Keys())
+        if (keyRecordStack.undoSelection(RimeSession::replaceInput)) return
+        val last = keyRecordStack.pop()
+        if (last !is InputKey.Apostrophe || !last.dummy) {
+            RimeSession.processKey(getRimeKeycodeByName("BackSpace"), 0)
         }
     }
 
@@ -362,6 +317,7 @@ object RimeEngine {
         val rimeCommit = RimeSession.commit()
         if (rimeCommit != null) {
             keyRecordStack.clear()
+            pinyins = emptyList()
             preCommitText = rimeCommit.commitText
             preCommitText = preCommitText.applyCase { text ->
                 if (charCase == KeyEvent.META_SHIFT_ON) {
@@ -436,17 +392,14 @@ object RimeEngine {
         // 码串大写的方案在 CAPS 分支里会被整串转成大写，但组合串提示是拼音，统一压回小写，
         // 与参考输入法一致（9 键下敲 64426 应显示 ni'hao，而不是 NI'HAO）。
         if (rimeSchema in capsLockCodeSchemas) composition = composition.lowercase()
-        pinyins = when (rimeSchema) {
-            CustomConstant.SCHEMA_ZH_T9 -> {
-                T9PinYinUtils.t9KeyToPinyin(compositionText.split('\'').firstOrNull { part -> part.isNotEmpty() && part.all { it.isUpperCase() } } ?: "")
-            }
-            CustomConstant.SCHEMA_ZH_DOUBLE_LX17 -> {
-                LX17PinYinUtils.lx17KeyToPinyin(compositionText.split('\'').firstOrNull { part -> part.isNotEmpty() && part.all { it.isUpperCase() } } ?: "")
-            }
-            else -> {
-                emptyArray()
-            }
+        val table = when (rimeSchema) {
+            CustomConstant.SCHEMA_ZH_T9 -> T9PinYinUtils.table
+            CustomConstant.SCHEMA_ZH_DOUBLE_LX17 -> LX17PinYinUtils.table
+            else -> null
         }
+        pinyins = table?.prefixes(compositionText.split('\'').firstOrNull { part ->
+            part.isNotEmpty() && part.all { it in 'A'..'Z' }
+        }).orEmpty()
         showComposition = composition
         preCommitText = ""
         return null
@@ -456,7 +409,7 @@ object RimeEngine {
      * 拿到候选词拼音组合
      */
     fun getPrefixs(): Array<String> {
-        return pinyins
+        return pinyins.labels()
     }
 
     private fun getCurrentComposition(

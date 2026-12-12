@@ -122,14 +122,17 @@ object FuzzySpellingGate {
         typed: String,
         enabled: Set<String>,
         encode: Encoder = Encoder { it },
-    ): Boolean = keeps(comment, parseTyped(typed), enabled, encode)
+    ): Boolean {
+        val parsed = parseTyped(typed)
+        return keeps(comment, parsed, SpellingMatcher(parsed.compact, enabled, encode))
+    }
 
     internal fun keeps(
         comment: String,
         typed: TypedInput,
-        enabled: Set<String>,
-        encode: Encoder,
+        matcher: SpellingMatcher,
     ): Boolean {
+        val enabled = matcher.groups
         if (enabled.containsAll(allGroups)) return true
         val reading = ReadingCache.syllables(comment)
         val input = typed.syllables
@@ -139,65 +142,31 @@ object FuzzySpellingGate {
         } else {
             listOf(reading.joinToString("") to input.joinToString(""))
         }
-        if (pairs.any { (sound, keys) -> !explainedBy(sound, keys, allGroups, encode) }) {
+        if (pairs.any { (sound, keys) -> !explainedBy(sound, keys, matcher, all = true) }) {
             // 音节边界可能错位：`zangan` 的引擎切分是 zan'gan，而候选讀音是 zhang'an。
             // 逐段看 an/gan 解释不了，但整串 zhang'an → zang'an 只差一次 zh_z，
             // 仍应算模糊候选，不能因为切分不同就漏挡。
-            if (matchesCompact(reading, typed.compact, allGroups, encode) &&
-                !matchesCompact(reading, typed.compact, enabled, encode)) {
-                return false
-            }
-            return true
+            return !matcher.anyGroup(reading) || matcher.enabled(reading)
         }
-        return pairs.all { (sound, keys) -> explainedBy(sound, keys, enabled, encode) }
-    }
-
-    /** 忽略输入的分词边界，按读音逐音节生成写法后整串匹配。 */
-    private fun matchesCompact(
-        reading: List<String>,
-        compact: String,
-        groups: Set<String>,
-        encode: Encoder,
-    ): Boolean {
-        if (reading.isEmpty() || compact.isEmpty()) return false
-        var reachable = BooleanArray(compact.length + 1).also { it[0] = true }
-        for (sound in reading) {
-            val forms = LinkedHashSet(baseForms(sound))
-            forms += forms(sound, groups)
-            val encodedForms = forms.flatMap { form ->
-                listOf(form) + abbreviationPrefixes(form)
-            }.map { encode.encode(it) }.filter { it.isNotEmpty() }
-            val next = BooleanArray(compact.length + 1)
-            var any = false
-            for (start in 0..compact.length) {
-                if (!reachable[start]) continue
-                for (form in encodedForms) {
-                    val end = start + form.length
-                    if (end <= compact.length &&
-                        compact.regionMatches(start, form, 0, form.length, ignoreCase = true)) {
-                        next[end] = true
-                        any = true
-                    }
-                }
-            }
-            if (!any) return false
-            reachable = next
-        }
-        return reachable[compact.length]
+        return pairs.all { (sound, keys) -> explainedBy(sound, keys, matcher, all = false) }
     }
 
     /**
-     * 这段输入能否由该读音拼出来：读音在 [groups] 下能变成的写法里，有一条正好是它，或是
+     * 这段输入能否由该读音拼出来：读音在指定开关下能变成的写法里，有一条正好是它，或是
      * 它按简拼规则能缩成的写法。空输入段（多打了一个 `'`）一律算能拼，别把用户的手滑当成模糊音。
      */
     private fun explainedBy(
         sound: String,
         keys: String,
-        groups: Set<String>,
-        encode: Encoder,
-    ): Boolean = admitted(sound, keys, encode) ||
-        startsTyping(sound, keys, encode) ||
-        forms(sound, groups).any { form -> admitted(form, keys, encode) || startsTyping(form, keys, encode) }
+        matcher: SpellingMatcher,
+        all: Boolean,
+    ): Boolean {
+        val encode = matcher.encode
+        if (admitted(sound, keys, encode) || startsTyping(sound, keys, encode)) return true
+        return matcher.forms(sound, all).any { form ->
+            form != sound && (admitted(form, keys, encode) || startsTyping(form, keys, encode))
+        }
+    }
 
     /**
      * [keys] 是 [form] 还没敲完的前缀：用户正在打这条读音，不是「靠模糊音才拼得出」。
@@ -236,10 +205,13 @@ object FuzzySpellingGate {
     /** 一个读音在给定规则组下能被拼成哪些写法（与 `Projection::Apply` 逐轮展开同构）。 */
     internal fun forms(sound: String, groups: Set<String>): Set<String> {
         var forms = setOf(sound)
-        rewrites.forEach { (group, rules) ->
-            if (group in groups) {
-                rules.forEach { (pattern, replacement) ->
-                    forms += forms.map { pattern.replace(it, replacement) }
+        for ((group, rules) in rewrites) {
+            if (group !in groups) continue
+            for ((pattern, replacement) in rules) {
+                val previous = forms
+                for (form in previous) {
+                    val alternative = pattern.replace(form, replacement)
+                    if (alternative !in forms) forms = forms + alternative
                 }
             }
         }

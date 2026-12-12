@@ -17,7 +17,6 @@ internal object ClipboardTextSplitter {
     private const val MAX_ANALYZED_LENGTH = 20000
     private const val MAX_PARTS = 512
     private const val MAX_WORD = 6
-    private const val NEG_INF = Double.NEGATIVE_INFINITY
 
     suspend fun split(text: String, characters: Boolean, lexicon: ChineseLexicon): Result {
         if (text.isEmpty()) return Result(emptyList(), false)
@@ -25,53 +24,34 @@ internal object ClipboardTextSplitter {
         val parts = ArrayList<String>()
         val limit = minOf(text.length, MAX_ANALYZED_LENGTH)
         var i = 0
-        var truncated = false
 
-        while (i < limit) {
+        while (i < limit && parts.size < MAX_PARTS - 1) {
             scope.ensureActive()
-            if (parts.size >= MAX_PARTS - 1) {
-                truncated = true
-                break
-            }
-            if (characters) {
-                val end = clusterEnd(text, i, limit)
-                parts.add(text.substring(i, end))
-                i = end
+            val codePoint = text.codePointAt(i)
+            if (!characters && isHan(codePoint)) {
+                val end = hanRunEnd(text, i, limit)
+                i = appendHan(text, i, end, lexicon, parts)
                 continue
             }
-            val codePoint = text.codePointAt(i)
-            when {
-                isHan(codePoint) -> {
-                    val end = hanRunEnd(text, i, limit)
-                    parts.addAll(segmentHan(text.substring(i, end), lexicon))
-                    i = end
-                }
-                Character.isLetterOrDigit(codePoint) -> {
-                    // 英文/数字连写保持完整：iPhone15 不该被拆开
-                    var end = i + Character.charCount(codePoint)
-                    while (end < limit) {
-                        val cp = text.codePointAt(end)
-                        if (!Character.isLetterOrDigit(cp) || isHan(cp)) break
-                        end += Character.charCount(cp)
-                    }
-                    parts.add(text.substring(i, end))
-                    i = end
-                }
-                else -> {
-                    val end = clusterEnd(text, i, limit)
-                    parts.add(text.substring(i, end))
-                    i = end
+            var end = clusterEnd(text, i, limit)
+            if (!characters && Character.isLetterOrDigit(codePoint)) {
+                var decimal = false
+                while (end < limit) {
+                    val cp = text.codePointAt(end)
+                    if (cp == '.'.code && !decimal && end + 1 < limit &&
+                        Character.isDigit(text.codePointBefore(end)) && Character.isDigit(text.codePointAt(end + 1))) {
+                        decimal = true
+                    } else if (!Character.isLetterOrDigit(cp) || isHan(cp)) break
+                    end = clusterEnd(text, end, limit)
                 }
             }
+            parts.add(text.substring(i, end))
+            i = end
         }
 
-        // 超出分析上限的尾巴整段保留，绝不截断用户内容
-        if (i < text.length) {
-            parts.add(text.substring(i))
-            truncated = truncated || text.length > MAX_ANALYZED_LENGTH
-        }
-        if (parts.size >= MAX_PARTS) truncated = true
-        return Result(parts, truncated)
+        // 最后一格永远留给尚未拆分的原文，包括长的连续汉字段。
+        if (i < text.length) parts.add(text.substring(i))
+        return Result(parts, i < text.length)
     }
 
     private fun isHan(codePoint: Int): Boolean =
@@ -117,31 +97,24 @@ internal object ClipboardTextSplitter {
         return end
     }
 
-    /**
-     * DAG 最大概率路径。每个位置枚举长度 1..6 的候选词，取
-     * `log p(词) + 后续最优` 最大的那条路径；未登录单字按词频 1 计。
-     */
-    private fun segmentHan(run: String, lexicon: ChineseLexicon): List<String> {
-        val n = run.length
-        if (n <= 1) return listOf(run)
-        val singleLogP = lexicon.singleCharLogProbability()
-        val dag = Array(n) { ArrayList<Int>(4) }
-        for (i in 0 until n) {
-            val maxLen = minOf(MAX_WORD, n - i)
-            for (len in 1..maxLen) {
-                if (len == 1) {
-                    dag[i].add(i + 1)
-                } else if (lexicon.contains(run.substring(i, i + len))) {
-                    dag[i].add(i + len)
-                }
-            }
-        }
-        val score = DoubleArray(n + 1) { NEG_INF }
-        val next = IntArray(n + 1) { n }
-        score[n] = 0.0
-        for (i in n - 1 downTo 0) {
-            for (j in dag[i]) {
-                val logP = if (j - i == 1) singleLogP else lexicon.logProbability(run.substring(i, j)) ?: NEG_INF
+    /** 从右向左直接计算最佳后缀，省去逐字建图和二次查词。平分时仍优先短词。 */
+    private suspend fun appendHan(
+        text: String, start: Int, end: Int, lexicon: ChineseLexicon, parts: MutableList<String>,
+    ): Int {
+        val scope = currentCoroutineContext()
+        val n = end - start
+        val score = DoubleArray(n + 1)
+        val next = IntArray(n)
+        var i = n
+        while (i > 0) {
+            if (i % 256 == 0) scope.ensureActive()
+            val singleEnd = i
+            i -= Character.charCount(text.codePointBefore(start + i))
+            next[i] = singleEnd
+            score[i] = lexicon.singleCharLogProbability() + score[singleEnd]
+            for (j in singleEnd + 1..minOf(i + MAX_WORD, n)) {
+                if (j < n && Character.isLowSurrogate(text[start + j])) continue
+                val logP = lexicon.logProbability(text.substring(start + i, start + j)) ?: continue
                 val value = logP + score[j]
                 if (value > score[i]) {
                     score[i] = value
@@ -149,13 +122,10 @@ internal object ClipboardTextSplitter {
                 }
             }
         }
-        val tokens = ArrayList<String>(n)
-        var i = 0
-        while (i < n) {
-            val j = if (next[i] > i) next[i] else i + 1
-            tokens.add(run.substring(i, j))
-            i = j
+        while (i < n && parts.size < MAX_PARTS - 1) {
+            parts.add(text.substring(start + i, start + next[i]))
+            i = next[i]
         }
-        return tokens
+        return start + i
     }
 }
