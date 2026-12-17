@@ -15,7 +15,7 @@
 
 </div>
 
-> **状态：Pre-Alpha（`0.2.0-dev`）。** 原生三态字形方案已接入，在 Android 13 arm64 真机完成输入与升级回归；其他 ROM 覆盖仍在补。可下载 [v0.2.0-dev 预览包](https://github.com/xiaoyuan0459/qingyu-ime/releases/tag/v0.2.0-dev)（release 签名、arm64）。验证范围与边界见[本版报告](docs/validation/0.2.0-dev.md)，整体进度见[路线图](ROADMAP.md)。
+> **状态：Pre-Alpha。** 可下载 [v0.2.2-dev 预览包](https://github.com/xiaoyuan0459/qingyu-ime/releases/tag/v0.2.2-dev)（Android 6.0+、arm64、Release 签名）。此签名 APK 未另做真机安装验收。原生三态字形的输入与升级回归见 [v0.2.0-dev 真机验证报告](docs/validation/0.2.0-dev.md)（Android 13 arm64）；整体进度见[路线图](ROADMAP.md)。
 
 ---
 
@@ -84,7 +84,7 @@
 | 项目 | 体积 | 说明 |
 | --- | --- | --- |
 | Debug APK | 见 CI artifact | arm64-v8a + x86_64，开发测试包 |
-| 预发布包 `v0.2.0-dev` | 见 Release 资产 | arm64，release 签名，附 SHA256SUMS.txt 与构建来源 |
+| 预发布包 `v0.2.2-dev` | 见 Release 资产 | arm64，Release 签名，附 `SHA256SUMS.txt` 与 `BUILD-INFO.txt` |
 | Release APK | 见 Release 资产 | arm64-v8a，优化与正式签名的预览包 |
 | 内置词库包 `rime-base.zip` | 约 37 MiB | 解包约 88 MiB，保留一层回滚版本 |
 | 手写模型 int8 | 8.4 MB | 27,664 类，随包分发 |
@@ -94,7 +94,7 @@
 
 ## 安装
 
-不想自己编译，可以从 [Releases](https://github.com/xiaoyuan0459/qingyu-ime/releases/tag/v0.2.0-dev) 下载 `qingyu-ime-0.2.0-dev-arm64.apk`（release 签名预览包，校验值见同页 `SHA256SUMS.txt`）。它与旧 debug 预览是独立包名；先保留旧安装与数据，不要为安装新包卸载旧版。
+不想自己编译，可以从 [v0.2.2-dev 发布页](https://github.com/xiaoyuan0459/qingyu-ime/releases/tag/v0.2.2-dev) 下载 `qingyu-ime-v0.2.2-dev-arm64-v8a.apk`（Release 签名预览包）。校验值见同页 `SHA256SUMS.txt`，构建来源见 `BUILD-INFO.txt`。它与旧 debug 预览包的包名不同；请保留旧安装及数据，跨包名迁移尚未验收。
 
 自己构建的产物：
 
