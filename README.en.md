@@ -15,7 +15,7 @@ T9 · Full Pinyin · Shuangpin · L17 · Five-stroke · Handwriting · Offline v
 
 </div>
 
-> **Status: Pre-Alpha (`0.2.0-dev`).** Native simplified, general traditional and original modes are integrated and tested on an Android 13 arm64 device. Other OEM coverage remains open. Get the [release-signed arm64 preview](https://github.com/xiaoyuan0459/qingyu-ime/releases/tag/v0.2.0-dev); see the [validation scope](docs/validation/0.2.0-dev.md) (Chinese) and [roadmap](ROADMAP.md).
+> **Status: Pre-Alpha.** Download the [v0.2.2-dev preview](https://github.com/xiaoyuan0459/qingyu-ime/releases/tag/v0.2.2-dev) (Android 6.0+, arm64, release-signed). This signed APK did not undergo a separate on-device install acceptance test. For testing of the native simplified, general traditional, and original modes on an Android 13 arm64 device, see the [v0.2.0-dev validation report](docs/validation/0.2.0-dev.md) (Chinese). For project progress, see the [roadmap](ROADMAP.md).
 
 ---
 
@@ -83,7 +83,7 @@ Package and assets:
 | Item | Size | Notes |
 | --- | --- | --- |
 | Debug APK | See CI artifact | arm64-v8a + x86_64, development build |
-| Pre-release `v0.2.0-dev` | See release assets | arm64, release-signed, SHA256SUMS.txt and provenance attached |
+| Pre-release `v0.2.2-dev` | See release assets | arm64, release-signed, with `SHA256SUMS.txt` and `BUILD-INFO.txt` |
 | Release APK | See release assets | arm64-v8a, optimized and release-signed preview |
 | Bundled dictionary `rime-base.zip` | ~37 MiB | ~88 MiB unpacked, one rollback retained |
 | Handwriting model (int8) | 8.4 MB | 27,664 classes, bundled |
@@ -93,7 +93,7 @@ Hot-path work targets operations that run on every keypress and produce no new r
 
 ## Install
 
-Download `qingyu-ime-0.2.0-dev-arm64.apk` from [Releases](https://github.com/xiaoyuan0459/qingyu-ime/releases/tag/v0.2.0-dev), a release-signed preview with `SHA256SUMS.txt`. Its package ID differs from the older debug preview; retain the old installation and data. Cross-package migration has not been validated.
+Download `qingyu-ime-v0.2.2-dev-arm64-v8a.apk` from the [v0.2.2-dev release](https://github.com/xiaoyuan0459/qingyu-ime/releases/tag/v0.2.2-dev). See `SHA256SUMS.txt` for the checksum and `BUILD-INFO.txt` for build provenance. This release-signed preview has a different package ID from the older debug preview. Retain the old installation and data; cross-package migration has not been validated.
 
 Or install your own build:
 
